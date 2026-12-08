@@ -43,6 +43,14 @@ BarWidget {
   property bool reloadQueued: false
   property var actionQueue: []
 
+  // Bar location editor: the bar layout as section -> [widget ids], and the
+  // plugin whose place on the bar is being edited ("" when the list shows).
+  readonly property var barSections: ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
+  property var layout: ({})
+  property string placeId: ""
+  readonly property var placePlugin: findPlugin(placeId)
+  readonly property var placeEntries: placePlugin && Array.isArray(layout[placePlugin.section]) ? layout[placePlugin.section] : []
+
   readonly property var yours: sortByName(plugins.filter(function(p) { return !p.firstParty }))
   readonly property var builtin: sortByName(plugins.filter(function(p) { return p.firstParty && p.canDisable }))
   readonly property var rows: filterRows(tab === "yours" ? yours : builtin, query)
@@ -67,6 +75,7 @@ BarWidget {
   function close() {
     root.opened = false
     root.confirmId = ""
+    root.placeId = ""
     root.query = ""
   }
 
@@ -106,8 +115,17 @@ BarWidget {
   function applyCatalog(raw) {
     var data
     try { data = JSON.parse(String(raw || "")) } catch (e) { return }
-    if (!Array.isArray(data)) return
-    root.plugins = data.filter(function(p) { return p && validId(p.id) })
+    // Older catalogs printed the bare plugin array; this one adds the layout.
+    var list = Array.isArray(data) ? data : (data && Array.isArray(data.plugins) ? data.plugins : null)
+    if (!list) return
+    var lay = {}
+    var src = data && !Array.isArray(data) && data.layout && typeof data.layout === "object" ? data.layout : {}
+    root.barSections.forEach(function(sec) {
+      lay[sec] = Array.isArray(src[sec]) ? src[sec].map(function(x) { return String(x) }) : []
+    })
+    root.layout = lay
+    root.plugins = list.filter(function(p) { return p && validId(p.id) })
+    if (root.placeId !== "" && !root.canPlace(root.findPlugin(root.placeId))) root.placeId = ""
     root.loaded = true
     // Default to Built-in when you have nothing of your own yet.
     if (root.tab === "yours" && root.yours.length === 0 && root.query === "") root.tab = "builtin"
@@ -204,6 +222,106 @@ BarWidget {
     root.close()
   }
 
+  // ---- bar location --------------------------------------------------------
+
+  function findPlugin(id) {
+    if (!id) return null
+    for (var i = 0; i < root.plugins.length; i++) if (root.plugins[i].id === id) return root.plugins[i]
+    return null
+  }
+
+  function widgetName(id) {
+    var p = findPlugin(id)
+    return p ? String(p.name) : String(id)
+  }
+
+  function sectionLabel(sec) {
+    return strings.t("section." + sec)
+  }
+
+  // Only a widget that is on the bar has a place to edit; turning a widget
+  // on puts it where its manifest says, and it can be moved from there.
+  function canPlace(p) {
+    return !!p && p.enabled && (p.kinds || []).indexOf("bar-widget") >= 0
+      && root.barSections.indexOf(String(p.section)) >= 0 && p.index >= 0
+  }
+
+  function openPlace(p) {
+    if (!canPlace(p)) return
+    root.confirmId = ""
+    root.errorText = ""
+    root.placeId = p.id
+  }
+
+  function closePlace() {
+    root.placeId = ""
+  }
+
+  // Applies the move to the local copy at once, so the editor answers every
+  // key without waiting on the shell; the reload after the command confirms.
+  function applyLocalMove(id, toSection, toIndex) {
+    var p = findPlugin(id)
+    if (!p) return
+    var lay = {}
+    root.barSections.forEach(function(sec) { lay[sec] = (root.layout[sec] || []).slice() })
+    lay[p.section].splice(p.index, 1)
+    toIndex = Math.max(0, Math.min(toIndex, lay[toSection].length))
+    lay[toSection].splice(toIndex, 0, id)
+    root.layout = lay
+    root.plugins = root.plugins.map(function(q) {
+      var c = {}
+      for (var k in q) c[k] = q[k]
+      c.section = ""
+      c.index = -1
+      for (var s = 0; s < root.barSections.length; s++) {
+        var at = lay[root.barSections[s]].indexOf(q.id)
+        if (at >= 0) { c.section = root.barSections[s]; c.index = at; break }
+      }
+      return c
+    })
+  }
+
+  function placeAt(toSection, toIndex) {
+    var p = root.placePlugin
+    if (!canPlace(p) || root.isBusy(p.id) || !validId(p.id)) return
+    if (root.barSections.indexOf(toSection) < 0) return
+    // The tray section is drawn inside the tray itself.
+    if (p.id === "omarchy.tray" && toSection === "tray") return
+    if (toSection === p.section && toIndex === p.index) return
+    var fromSection = p.section
+    root.errorText = ""
+    root.applyLocalMove(p.id, toSection, toIndex)
+    var moved = root.findPlugin(p.id)
+    queueAction(p.id, ["omarchy-bar", "move", p.id,
+                       "--section", toSection, "--index", String(moved.index),
+                       "--from-section", fromSection])
+  }
+
+  // Earlier/later within the widget's section.
+  function placeStep(d) {
+    var p = root.placePlugin
+    if (!p) return
+    var next = p.index + d
+    if (next < 0 || next >= root.placeEntries.length) return
+    root.placeAt(p.section, next)
+  }
+
+  // Into another section, at its end.
+  function placeSection(sec) {
+    var p = root.placePlugin
+    if (!p || sec === p.section) return
+    root.placeAt(sec, (root.layout[sec] || []).length)
+  }
+
+  function placeSectionStep(d) {
+    var p = root.placePlugin
+    if (!p) return
+    var i = root.barSections.indexOf(p.section) + d
+    if (i >= 0 && i < root.barSections.length && p.id === "omarchy.tray" && root.barSections[i] === "tray") i += d
+    if (i < 0 || i >= root.barSections.length) return
+    root.placeSection(root.barSections[i])
+  }
+
   // ---- keyboard ------------------------------------------------------------
 
   function moveCursor(dy) {
@@ -228,7 +346,8 @@ BarWidget {
   }
 
   function handleEscape() {
-    if (root.confirmId !== "") root.confirmId = ""
+    if (root.placeId !== "") root.closePlace()
+    else if (root.confirmId !== "") root.confirmId = ""
     else if (root.query !== "") root.query = ""
     else root.close()
   }
@@ -311,7 +430,7 @@ BarWidget {
     open: root.opened
     centerOnBar: false
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(460))
+    contentWidth: panel.fittedContentWidth(Style.space(560))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -321,19 +440,37 @@ BarWidget {
       blocked: searchInput.activeFocus
 
       onMoveRequested: function(dx, dy) {
+        if (root.placeId !== "") {
+          if (dx !== 0) root.placeStep(dx)
+          else if (dy !== 0) root.placeSectionStep(dy)
+          return
+        }
         if (dy !== 0) root.moveCursor(dy)
         else if (dx !== 0) root.tab = dx > 0 ? "builtin" : "yours"
       }
-      onActivateRequested: root.activateCursor()
+      onActivateRequested: {
+        if (root.placeId !== "") root.closePlace()
+        else root.activateCursor()
+      }
       onDeleteRequested: {
+        if (root.placeId !== "") return
         var p = root.cursorRow()
         if (!p) return
         if (root.confirmId === p.id) root.confirmRemove(p)
         else root.askRemove(p)
       }
       onCloseRequested: root.handleEscape()
-      onTabRequested: root.switchTab()
+      onTabRequested: function(direction) {
+        if (root.placeId !== "") root.placeSectionStep(direction)
+        else root.switchTab()
+      }
       onTextKey: function(t, modifiers) {
+        if (t === "@") {
+          if (root.placeId !== "") root.closePlace()
+          else root.openPlace(root.cursorRow())
+          return
+        }
+        if (root.placeId !== "") return
         if (t === "+") { root.addPlugin(); return }
         if (t === "/") { searchInput.forceActiveFocus(); return }
         if (/^[A-Za-z0-9.\- ]$/.test(t)) {
@@ -395,6 +532,7 @@ BarWidget {
 
         // Tabs and search
         Item {
+          visible: root.placeId === ""
           width: parent.width
           height: Math.max(tabs.implicitHeight, searchBox.height)
 
@@ -510,6 +648,7 @@ BarWidget {
 
         // List or empty state
         Item {
+          visible: root.placeId === ""
           width: parent.width
           height: root.rows.length > 0
             ? Math.min(root.rows.length, root.maxRows) * root.rowHeight
@@ -691,6 +830,18 @@ BarWidget {
 
                 // Row actions, shown for the row under the cursor
                 PanelActionButton {
+                  visible: !row.confirming && root.canPlace(row.p)
+                  opacity: row.current ? 1 : 0
+                  enabled: row.current && !row.busy
+                  anchors.verticalCenter: parent.verticalCenter
+                  iconText: "\u{F01BE}"
+                  tooltipText: strings.t("place.open")
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  onClicked: root.openPlace(row.p)
+                  Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                }
+                PanelActionButton {
                   visible: !row.confirming && row.p.git && root.canRemove(row.p)
                   opacity: row.current ? 1 : 0
                   enabled: row.current
@@ -732,13 +883,150 @@ BarWidget {
           }
         }
 
+        // Bar location editor
+        Column {
+          id: placeView
+          visible: root.placeId !== "" && root.placePlugin !== null
+          width: parent.width
+          spacing: Style.space(10)
+
+          Item {
+            width: parent.width
+            height: Math.max(backButton.implicitHeight, placeTitle.implicitHeight)
+
+            PanelActionButton {
+              id: backButton
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: Commons.I18n.rightToLeft ? "\u{F0142}" : "\u{F0141}"
+              tooltipText: strings.t("place.back")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.closePlace()
+            }
+            Column {
+              id: placeTitle
+              anchors.left: backButton.right
+              anchors.leftMargin: Style.space(8)
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+              PlainText {
+                width: parent.width
+                text: root.placePlugin ? root.placePlugin.name : ""
+                font.bold: true
+                elide: Text.ElideRight
+              }
+              PlainText {
+                width: parent.width
+                text: root.placePlugin
+                  ? strings.t("place.where").arg(root.sectionLabel(root.placePlugin.section))
+                      .arg(Commons.I18n.formatNumber(root.placePlugin.index + 1))
+                      .arg(Commons.I18n.formatNumber(root.placeEntries.length))
+                  : ""
+                color: root.dim
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+              }
+            }
+          }
+
+          PlainText {
+            text: strings.t("place.section")
+            color: root.faint
+            font.pixelSize: Style.font.caption
+          }
+
+          Flow {
+            width: parent.width
+            spacing: Style.space(6)
+            Repeater {
+              model: root.barSections
+              delegate: Button {
+                required property var modelData
+                visible: !(root.placeId === "omarchy.tray" && modelData === "tray")
+                text: root.sectionLabel(modelData)
+                selected: root.placePlugin !== null && root.placePlugin.section === modelData
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.bodySmall
+                bordered: true
+                onClicked: root.placeSection(modelData)
+              }
+            }
+          }
+
+          PlainText {
+            text: strings.t("place.order")
+            color: root.faint
+            font.pixelSize: Style.font.caption
+          }
+
+          // The section as the bar draws it, with this widget marked.
+          Flow {
+            width: parent.width
+            spacing: Style.space(4)
+            Repeater {
+              model: root.placeEntries
+              delegate: Rectangle {
+                required property var modelData
+                required property int index
+                readonly property bool mine: root.placePlugin !== null && index === root.placePlugin.index
+                width: chipText.implicitWidth + Style.space(14)
+                height: chipText.implicitHeight + Style.space(8)
+                radius: Style.cornerRadius
+                color: mine ? Commons.Util.alpha(root.accent, 0.22) : Commons.Util.alpha(root.foreground, 0.06)
+                border.width: mine ? Math.max(1, Style.space(1)) : 0
+                border.color: root.accent
+                Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+                PlainText {
+                  id: chipText
+                  anchors.centerIn: parent
+                  text: root.widgetName(modelData)
+                  color: mine ? root.foreground : root.dim
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: mine
+                }
+              }
+            }
+          }
+
+          Row {
+            spacing: Style.space(6)
+            Button {
+              text: strings.t("place.earlier")
+              iconText: Commons.I18n.rightToLeft ? "\u{F0142}" : "\u{F0141}"
+              enabled: root.placePlugin !== null && root.placePlugin.index > 0
+              opacity: enabled ? 1 : 0.35
+              Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              bordered: true
+              onClicked: root.placeStep(-1)
+            }
+            Button {
+              text: strings.t("place.later")
+              iconText: Commons.I18n.rightToLeft ? "\u{F0141}" : "\u{F0142}"
+              enabled: root.placePlugin !== null && root.placePlugin.index < root.placeEntries.length - 1
+              opacity: enabled ? 1 : 0.35
+              Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              bordered: true
+              onClicked: root.placeStep(1)
+            }
+          }
+        }
+
         PanelSeparator { foreground: root.foreground }
 
         Text {
           textFormat: Text.PlainText
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
-          text: strings.t("hint")
+          text: root.placeId !== "" ? strings.t("place.hint") : strings.t("hint")
           color: root.faint
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption

@@ -7,6 +7,18 @@ set -euo pipefail
 state=$(omarchy-shell shell listPlugins)
 catalog=$(omarchy-plugin-catalog)
 plugins_dir="$HOME/.config/omarchy/plugins"
+shell_json="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
+
+# The bar layout as section -> [widget ids], for the location editor. Entries
+# are {"id": ...} objects or bare id strings; anything else is dropped.
+layout=$(jq -c '
+  (.bar.layout? // {}) as $l
+  | if ($l | type) != "object" then {} else $l end
+  | with_entries(select(.value | type == "array")
+      | .value |= ([ .[] | if type == "object" then (.id // "") elif type == "string" then . else "" end
+                     | tostring | .[0:120] ] | .[0:64]))
+' "$shell_json" 2>/dev/null || echo '{}')
+[[ -n $layout ]] || layout='{}'
 
 # Directories under the user plugin folder that are git checkouts.
 git_dirs=$(
@@ -21,9 +33,14 @@ link_dirs=$(
 )
 
 jq -n --argjson state "$state" --argjson catalog "$catalog" \
-  --argjson git "$git_dirs" --argjson links "$link_dirs" --arg pdir "$plugins_dir/" '
+  --argjson git "$git_dirs" --argjson links "$link_dirs" --argjson layout "$layout" --arg pdir "$plugins_dir/" '
   ($catalog | map({key: .id, value: .}) | from_entries) as $cat
-  | [ $state[] | . as $s | ($cat[$s.id] // {}) as $c
+  | ["left","centerBegin","center","centerEnd","right","tray"] as $sections
+  | ([ $sections[] as $sec | ($layout[$sec] // []) | to_entries[]
+       | {id: .value, section: $sec, index: .key} ]
+     | reduce .[] as $e ({}; if has($e.id) then . else .[$e.id] = $e end)) as $where
+  | { layout: ($sections | map({key: ., value: ($layout[.] // [])}) | from_entries),
+      plugins: [ $state[] | . as $s | ($cat[$s.id] // {}) as $c
       | (($c.sourceDir // "") | tostring) as $src
       | (if ($src | startswith($pdir)) then ($src | ltrimstr($pdir) | split("/")[0]) else "" end) as $dir
       | {
@@ -37,7 +54,8 @@ jq -n --argjson state "$state" --argjson catalog "$catalog" \
           cloned: ((($s.clonedFrom // "") | tostring) != ""),
           dir: $dir,
           git: ($dir != "" and ($git | index($dir)) != null),
-          linked: ($dir != "" and ($links | index($dir)) != null)
-        } ]
-  | .[0:400]
+          linked: ($dir != "" and ($links | index($dir)) != null),
+          section: ($where[$s.id].section // ""),
+          index: ($where[$s.id].index // -1)
+        } ] | .[0:400] }
 '

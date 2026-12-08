@@ -17,6 +17,10 @@ plugins: turn them on and off, search them, and add, update or remove your own.
 - **Add** and **Update** open a terminal, so you type the git URL yourself and
   review the incoming diff before an update is applied. Nothing is downloaded
   or updated silently.
+- **Bar location** for every bar widget that's on the bar: pick its section
+  (Left, Center start, Center, Center end, Right or Tray) and move it earlier
+  or later within that section, with a preview of the section's order. Moves
+  go through the stock `omarchy bar move` and show on the bar at once.
 - Follows your theme, and works entirely from the keyboard.
 
 | Key | Action |
@@ -27,7 +31,16 @@ plugins: turn them on and off, search them, and add, update or remove your own.
 | `/` | Search |
 | `x` | Remove (press again or Enter to confirm, Esc to cancel) |
 | `+` | Add a plugin from git |
+| `@` | Edit the selected widget's bar location |
 | Esc | Cancel, clear the search, or close |
+
+In the bar location view:
+
+| Key | Action |
+| --- | --- |
+| ← → / h l | Move earlier or later within the section |
+| ↑ ↓ / k j, Tab | Move to the previous or next section |
+| Enter / Space / Esc / `@` | Back to the list |
 
 The bar itself and the Plugin Manager's own row can't be switched off from the
 panel, so you can't lock yourself out.

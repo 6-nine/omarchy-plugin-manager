@@ -25,6 +25,20 @@
   "tag.git": "git",
   "tag.linked": "linked",
   "tag.clone": "clone",
-  "hint": "↑↓ move   Space toggle   Tab switch   / search   x remove   + add",
-  "failed": "%1 failed"
+  "hint": "↑↓ move   Space toggle   @ bar location   Tab switch   / search   x remove   + add",
+  "failed": "%1 failed",
+  "place.open": "Move on the bar",
+  "place.back": "Back to the list",
+  "place.where": "%1 · %2 of %3",
+  "place.section": "Section",
+  "place.order": "Order in this section",
+  "place.earlier": "Earlier",
+  "place.later": "Later",
+  "place.hint": "←→ earlier/later   ↑↓ section   Enter done",
+  "section.left": "Left",
+  "section.centerBegin": "Center start",
+  "section.center": "Center",
+  "section.centerEnd": "Center end",
+  "section.right": "Right",
+  "section.tray": "Tray"
 }
